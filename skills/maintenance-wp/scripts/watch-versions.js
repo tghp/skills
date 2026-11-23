@@ -225,8 +225,13 @@ async function writeCoreFindings() {
     const severity = missed.some((r) => /critical/i.test(r.description || '')) ? 'Critical' : 'High';
 
     findings.push({
-      key: `${i.repo}:wordpress-core:${i.version}`,
-      revision: target, // a newer target updates the same task rather than adding one
+      // Keyed by installed *and* target version: a newer security release is a
+      // new task, leaving the earlier one as it was.
+      key: `${i.repo}:wordpress-core:${i.version}:${target}`,
+      // Before the target was in the key, the entry for this site and version
+      // was keyed without it and carried the target as its revision. If that
+      // entry already covers this target, notify adopts it instead of re-sending.
+      legacy: { key: `${i.repo}:wordpress-core:${i.version}`, revision: target },
       repo: i.repo,
       component: 'wordpress-core',
       composer: WP_PACKAGE,

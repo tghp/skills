@@ -19,9 +19,10 @@
 // version) are sent as one notification: one task + message for the single
 // update that fixes them all, listing every CVE.
 //
-// A finding with a `revision` (e.g. the target core version) updates its
-// existing task in place when the revision changes, rather than adding a task.
-// A group's revision is its set of CVEs, so a new CVE updates the same task.
+// A finding with a `revision` updates its existing task in place when the
+// revision changes, rather than adding a task. A group's revision is its set
+// of CVEs, so a new CVE updates the same task. (Core findings carry the target
+// version in their key instead, so each new security release is a new task.)
 //
 // Usage:
 //   ./scripts/notify.js [--source wordpress] [--findings <path>[,<path>…]]
@@ -149,6 +150,12 @@ for (const { f, attribution } of qualifyingWith) {
       if (ledger[f.key].slack) ledger[f.key].deliveredAt = nowIso();
       for (const k of old) delete ledger[k];
     }
+  }
+  // A finding whose key format changed: adopt the old entry only if it covers
+  // exactly this finding (same revision); otherwise leave it be and start fresh.
+  if (f.legacy && !ledger[f.key] && ledger[f.legacy.key]?.finding?.revision === f.legacy.revision) {
+    ledger[f.key] = ledger[f.legacy.key];
+    delete ledger[f.legacy.key];
   }
   const e = (ledger[f.key] ??= { source, queuedAt: nowIso() });
   // A delivered finding whose revision moved on (e.g. a newer core security
