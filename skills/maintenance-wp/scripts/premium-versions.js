@@ -241,7 +241,18 @@ async function main() {
         result = { error: `unknown strategy '${cfg.strategy}'` };
       } else {
         const key = `${name}|${override.license || cfg.license || ""}|${override.url || ""}`;
-        if (!cache.has(key)) cache.set(key, await checker(cfg, override));
+        if (!cache.has(key)) {
+          // Some strategies put the license key in the URL, and a network
+          // error's message/properties can carry that URL. Report only the
+          // error code, never the error itself.
+          let r;
+          try { r = await checker(cfg, override); }
+          catch (e) {
+            const code = String(e?.code || e?.name || "Error").replace(/[^A-Za-z0-9_]/g, "");
+            r = { error: `request failed: ${code || "Error"}` };
+          }
+          cache.set(key, r);
+        }
         result = cache.get(key);
       }
       if (result.error) {
