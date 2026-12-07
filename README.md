@@ -15,6 +15,7 @@ pnpx skills add tghp/skills --skill tghp-wp-project
 pnpx skills add tghp/skills --skill maintenance-js
 pnpx skills add tghp/skills --skill maintenance-wp
 pnpx skills add tghp/skills --skill maintenance-notify
+pnpx skills add tghp/skills --skill maintenance-wp-update
 pnpx skills add tghp/skills --skill maintenance-wp-orchestrator
 ```
 
@@ -26,7 +27,8 @@ pnpx skills add tghp/skills --skill maintenance-wp-orchestrator
 | [maintenance-js](./skills/maintenance-js/) | Security update checks for JS packages (Payload CMS, Next.js, Astro) |
 | [maintenance-wp](./skills/maintenance-wp/) | Security update checks for WordPress core, plugin CVEs (Wordfence) and premium plugin versions |
 | [maintenance-notify](./skills/maintenance-notify/) | Asana tasks + Slack notifications for Critical/High CVEs found by a maintenance skill |
-| [maintenance-wp-orchestrator](./skills/maintenance-wp-orchestrator/) | Runs `maintenance-wp` then `maintenance-notify`: scan, report, tasks and notifications in one go |
+| [maintenance-wp-update](./skills/maintenance-wp-update/) | Applies the notified (Critical/High) composer updates in each site's local checkout: branch and commit; no merge, no push |
+| [maintenance-wp-orchestrator](./skills/maintenance-wp-orchestrator/) | Runs `maintenance-wp`, `maintenance-notify`, then (after confirmation) `maintenance-wp-update`: scan, report, tasks, notifications and updates in one go |
 
 ## Setup
 
@@ -94,7 +96,7 @@ Config: `~/.tghp/maintenance-wp/config.json`
 }
 ```
 
-`repos` lists the repos to check. The skill reads each repo's `composer.lock` for `johnpbloch/wordpress` and the installed plugins. Use `composerDir` for monorepos where `composer.lock` isn't at the root.
+`repos` lists the repos to check. The skill reads each repo's `composer.lock` for `johnpbloch/wordpress` and the installed plugins. Use `composerDir` for monorepos where `composer.lock` isn't at the root. `maintenance-wp-update` finds each repo's local checkout in `~/Sites/` by its git remote; add `"localPath": "~/path/to/checkout"` to a repo entry if it lives elsewhere.
 
 Rather than writing it by hand, scaffold both config files with:
 

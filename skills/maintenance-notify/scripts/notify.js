@@ -35,8 +35,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import {
-  DIR, CFG, LEDGER, SOURCES, severityRank, compareVersions, arg, die, readJson, writeJson,
-  asana, asanaAll, slack, slackEscape, desktopAlert,
+  DIR, CFG, LEDGER, SOURCES, severityRank, arg, die, readJson, writeJson,
+  asana, asanaAll, slack, slackEscape, desktopAlert, qualifyingFindings,
 } from "./lib.js";
 import { join } from "path";
 
@@ -91,45 +91,7 @@ const minRank = severityRank(cfg?.minSeverity || "High");
 if (cfg && minRank < 0) problems.push(`Unknown minSeverity "${cfg.minSeverity}" in ${CFG}.`);
 
 // --- 3. Group + queue qualifying findings in the ledger -----------------------
-// One update that fixes several CVEs → one combined finding, keyed by its group.
-function combine(key, vulns) {
-  vulns.sort((a, b) => severityRank(b.severity) - severityRank(a.severity) || String(a.published).localeCompare(String(b.published)));
-  const top = vulns[0], n = vulns.length;
-  // Wordfence names vary per record and often carry a tagline ("Ninja Forms – Contact Form Builder…"):
-  // drop it, then take the shortest.
-  const name = vulns.map(v => v.name?.split(" – ")[0].trim()).filter(Boolean).sort((a, b) => a.length - b.length)[0] || top.component;
-  // Each CVE's fix is its lowest patched version above the installed one; the update must reach the highest of those.
-  const fixes = vulns.map(v => {
-    const all = v.fixedIn || [], later = all.filter(x => compareVersions(x, top.installed) > 0);
-    return (later.length ? later : all).sort(compareVersions)[0] || null;
-  });
-  const target = fixes.filter(Boolean).sort(compareVersions).at(-1) || null;
-  const unpatched = fixes.filter(x => !x).length;
-  const scores = vulns.map(v => v.score).filter(x => typeof x === "number");
-  const count = `${n} vulnerabilit${n === 1 ? "y" : "ies"}`;
-  return {
-    key, repo: top.repo, component: top.component, composer: top.composer, name, installed: top.installed,
-    fixedIn: target ? [target] : [], patched: !!target,
-    severity: top.severity, score: scores.length ? Math.max(...scores) : null,
-    unauthenticated: vulns.some(v => v.unauthenticated === true) || (vulns.every(v => v.unauthenticated === false) ? false : null),
-    published: vulns.map(v => v.published).filter(Boolean).sort()[0] || null, // earliest, so the due date is the most urgent
-    via: top.via,
-    title: target
-      ? `Update ${name} ${top.installed} → ${target} (${count}${unpatched ? `, ${unpatched} unpatched` : ""})`
-      : `${name} ${top.installed}: ${count}, no patch available`,
-    revision: vulns.map(v => v.key).sort().join(","),
-    unpatched, vulns,
-  };
-}
-
-const qualifyingWith = [];
-const groups = new Map();
-for (const x of findings.filter(({ f }) => severityRank(f.severity) >= (minRank < 0 ? severityRank("High") : minRank))) {
-  if (!x.f.group) { qualifyingWith.push(x); continue; }
-  if (!groups.has(x.f.group)) groups.set(x.f.group, { attribution: x.attribution, vulns: [] });
-  groups.get(x.f.group).vulns.push(x.f);
-}
-for (const [key, g] of groups) qualifyingWith.push({ f: combine(key, g.vulns), attribution: g.attribution });
+const qualifyingWith = qualifyingFindings(findings, minRank < 0 ? "High" : (cfg?.minSeverity || "High"));
 const qualifying = qualifyingWith.map(({ f }) => f);
 
 for (const { f, attribution } of qualifyingWith) {

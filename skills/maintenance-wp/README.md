@@ -109,7 +109,7 @@ Edit `~/.tghp/maintenance-wp/config.json`:
 }
 ```
 
-Use `composerDir` when a repo's `composer.lock` is in a subfolder rather than the root.
+Use `composerDir` when a repo's `composer.lock` is in a subfolder rather than the root. Optional `localPath` points `maintenance-wp-update` at the repo's local checkout when it isn't a `~/Sites/*` folder whose origin is the repo.
 
 ## Reports
 
