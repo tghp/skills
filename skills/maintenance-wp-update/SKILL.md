@@ -15,12 +15,13 @@ Only findings at or above `minSeverity` in `~/.tghp/maintenance-notify/config.js
 Per site:
 
 1. **Checkout:** `localPath` from the repo's entry in `~/.tghp/maintenance-wp/config.json`, else the `~/Sites/*` folder whose `origin` is `github.com/<owner>/<name>`. Skipped if not found, if it has uncommitted changes, or on a detached HEAD. `git fetch origin` runs first.
-2. **Branch:** `wp-upgrades/<mon>-01` for the current month (e.g. `nov-01`). If it already exists it's reused (a new commit goes on top), otherwise it's created from `origin/<default branch>`.
-3. **Composer** (in `composerDir`): exact-pinned packages get `composer require <pkg>:<target> --no-update`, then one `composer update <pkgs> -W`. Afterwards `composer.lock` must reach every target, or the site fails and `composer.json`/`composer.lock` are restored.
-4. **Commit** `composer.json` and `composer.lock` only: `chore(deps): upgrade WordPress core to 7.1.5 and Nested Pages to 3.3.3`.
-5. Returns to the branch it started on.
+2. **Already done?** An update is skipped if `composer.lock` already reaches its target on `origin/<default branch>` (live), on `origin/staging` (merged, not released; set `"preReleaseBranches": [...]` on the repo entry to use other branches) or on any local or remote `wp-upgrades/*` branch of any month (committed, not merged). The plan says where it found it: `✓ … on origin/master`, `✓ … on origin/staging (not released yet)` or `⏳ … on wp-upgrades/nov-01 (not merged into origin/staging yet)`. ⏳ items also go in the `## Updates` summary, so an unmerged upgrade branch isn't forgotten.
+3. **Branch:** `wp-upgrades/<mon>-01` for the current month (e.g. `nov-01`). If it already exists it's reused (a new commit goes on top), otherwise it's created from `origin/<default branch>`.
+4. **Composer** (in `composerDir`): exact-pinned packages get `composer require <pkg>:<target> --no-update`, then one `composer update <pkgs> -W`. Afterwards `composer.lock` must reach every target, or the site fails and `composer.json`/`composer.lock` are restored.
+5. **Commit** `composer.json` and `composer.lock` only: `chore(deps): upgrade WordPress core to 7.1.5 and Nested Pages to 3.3.3`.
+6. Returns to the branch it started on.
 
-Left for you, as **manual** items: packages already at the target, inline `"type": "package"` repositories (version and URL are hard-coded in composer.json), plugins vendored in the repo (composer `path` packages), bundled components (Meta Box core inside AIO) and CVEs with no patch yet.
+Left for you, as **manual** items: inline `"type": "package"` repositories (version and URL are hard-coded in composer.json), plugins vendored in the repo (composer `path` packages), bundled components (Meta Box core inside AIO) and CVEs with no patch yet.
 
 ## Running
 

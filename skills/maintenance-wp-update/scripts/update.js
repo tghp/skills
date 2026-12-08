@@ -7,12 +7,16 @@
 //
 //   1. find the local checkout (`localPath` in the maintenance-wp repo entry,
 //      else the ~/Sites/* folder whose origin is github.com/<owner>/<name>)
-//   2. check it out on wp-upgrades/<mon>-01 (reused if it exists, else created
+//   2. skip any update whose target is already in composer.lock on origin's
+//      default branch, on staging (or the repo's "preReleaseBranches") or on
+//      any local/remote wp-upgrades/* branch, so a scan never redoes work that
+//      is committed but not merged, or merged but not released
+//   3. check it out on wp-upgrades/<mon>-01 (reused if it exists, else created
 //      from origin's default branch)
-//   3. run composer: pinned packages get `composer require pkg:<target>
+//   4. run composer: pinned packages get `composer require pkg:<target>
 //      --no-update`, then one `composer update <pkgs> -W`
-//   4. check composer.lock reached every target, commit composer.json/lock
-//   5. return to the branch it started on. Never merges, never pushes: merging
+//   5. check composer.lock reached every target, commit composer.json/lock
+//   6. return to the branch it started on. Never merges, never pushes: merging
 //      into staging is done by hand, to avoid conflicts with work in progress.
 //
 // Usage:
@@ -112,6 +116,17 @@ function planRepo(repo, fs) {
   if (!p.base) return { ...p, skip: "can't tell the default branch (set it with `git remote set-head origin -a`)" };
   p.branchExists = branchExists(p.dir, `refs/heads/${BRANCH}`);
 
+  // Where an update may already be: live, then pre-release, then any
+  // wp-upgrades branch (newest commit first). The first match is reported.
+  p.preRelease = (repoCfg[repo]?.preReleaseBranches || ["staging"]).filter(b => b !== p.base && branchExists(p.dir, `origin/${b}`));
+  const upgradeRefs = (gitOut(p.dir, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads/wp-upgrades/", "refs/remotes/origin/wp-upgrades/") || "")
+    .split("\n").filter(Boolean);
+  const doneRefs = [
+    { ref: `origin/${p.base}`, status: "live" },
+    ...p.preRelease.map(b => ({ ref: `origin/${b}`, status: "staging" })),
+    ...upgradeRefs.map(ref => ({ ref, status: "pending" })),
+  ];
+
   const cdir = join(p.dir, p.composerDir);
   const jsonPath = join(cdir, "composer.json"), lockPath = join(cdir, "composer.lock");
   if (!existsSync(jsonPath) || !existsSync(lockPath)) return { ...p, skip: `no composer.json/composer.lock in ${cdir}` };
@@ -123,6 +138,18 @@ function planRepo(repo, fs) {
     json = JSON.parse(gitOut(p.dir, "show", `${ref}:${rel("composer.json")}`));
     lock = JSON.parse(gitOut(p.dir, "show", `${ref}:${rel("composer.lock")}`));
   } catch { return { ...p, skip: `can't read composer.json/lock on ${ref}` }; }
+  const locks = new Map([[ref, lock]]);
+  const lockAt = r => {
+    if (!locks.has(r)) { try { locks.set(r, JSON.parse(gitOut(p.dir, "show", `${r}:${rel("composer.lock")}`))); } catch { locks.set(r, null); } }
+    return locks.get(r);
+  };
+  const doneAt = (pkg, target) => {
+    for (const d of doneRefs) {
+      const l = lockAt(d.ref), v = l && lockedVersion(l, pkg);
+      if (v && compareVersions(v, target) >= 0) return { ...d, now: v };
+    }
+    return null;
+  };
 
   for (const f of fs) {
     const target = f.fixedIn?.[0];
@@ -130,8 +157,8 @@ function planRepo(repo, fs) {
     if (!target) { p.manual.push({ ...item, why: "no patched version yet" }); continue; }
     if (f.via) { p.manual.push({ ...item, why: `${f.via}: update ${f.composer} to a release that bundles ${f.component} ${target}` }); continue; }
     if (!f.composer) { p.manual.push({ ...item, why: "no composer package known" }); continue; }
-    const now = lockedVersion(lock, f.composer);
-    if (now && compareVersions(now, target) >= 0) { p.done.push({ ...item, now }); continue; }
+    const done = doneAt(f.composer, target);
+    if (done) { p.done.push({ ...item, ...done }); continue; }
     const dist = lockedPackage(lock, f.composer)?.dist;
     if (dist?.type === "path") { p.manual.push({ ...item, why: `vendored in the repo (${dist.url}): replace the plugin files there` }); continue; }
     if (inlinePackage(json, f.composer)) { p.manual.push({ ...item, why: "inline \"package\" repository: edit its version/URL in composer.json" }); continue; }
@@ -207,6 +234,9 @@ for (const [repo, fs] of [...byRepo].sort(([a], [b]) => a.localeCompare(b))) {
 if (repoFilter.length && !plans.length) die(`No notified updates for ${repoFilter.join(", ")}. Repos with notified updates: ${[...byRepo.keys()].join(", ") || "none"}.`);
 
 const fmtPkg = x => `${x.name} (${x.pkg}) ${x.installed} → ${x.target}`;
+const fmtDone = (p, x) => x.status === "live" ? `✓ ${x.name} already ${x.now} on ${x.ref}`
+  : x.status === "staging" ? `✓ ${x.name} already ${x.now} on ${x.ref} (not released yet)`
+  : `⏳ ${x.name} already ${x.now} on ${x.ref} (not merged into ${p.preRelease.length ? p.preRelease.map(b => `origin/${b}`).join("/") : `origin/${p.base}`} yet)`;
 if (!apply) {
   if (asJson) { console.log(JSON.stringify({ branch: BRANCH, minSeverity, stale, plans }, null, 2)); process.exit(0); }
   console.log(`Update plan: ${minSeverity}+ notified findings · branch ${BRANCH} · nothing is pushed${stale.length ? `\n⚠️  ${stale.join("; ")}` : ""}\n`);
@@ -214,7 +244,7 @@ if (!apply) {
     console.log(`■ ${p.repo}${p.dir ? `  (${p.dir}${p.composerDir ? `/${p.composerDir}` : ""})` : ""}`);
     if (p.skip) { console.log(`  SKIP: ${p.skip}\n`); continue; }
     for (const x of p.packages) console.log(`  • ${fmtPkg(x)}  [${x.severity}]`);
-    for (const x of p.done) console.log(`  ✓ ${x.name} already ${x.now} on ${p.branchExists ? BRANCH : `origin/${p.base}`}`);
+    for (const x of p.done) console.log(`  ${fmtDone(p, x)}`);
     for (const x of p.manual) console.log(`  ✋ manual: ${fmtPkg(x)}: ${x.why}`);
     if (p.packages.length) {
       console.log(`  branch: ${BRANCH} (${p.branchExists ? "exists, will add a commit" : `new, from origin/${p.base}`})`);
@@ -228,9 +258,10 @@ if (!apply) {
 const results = [];
 for (const p of plans) {
   if (p.skip) { results.push({ repo: p.repo, skip: p.skip }); continue; }
-  if (!p.packages.length) { results.push({ repo: p.repo, skip: "nothing to run", manual: p.manual }); continue; }
+  const pending = p.done.filter(x => x.status === "pending").map(x => fmtDone(p, x));
+  if (!p.packages.length) { results.push({ repo: p.repo, skip: "nothing to run", manual: p.manual, pending }); continue; }
   console.error(`… ${p.repo}`);
-  results.push({ ...applyRepo(p), manual: p.manual });
+  results.push({ ...applyRepo(p), manual: p.manual, pending });
 }
 
 const md = ["## Updates", "", `Branch \`${BRANCH}\` in each local checkout. Nothing was merged or pushed: review, then merge and push it yourself.`, ""];
@@ -239,6 +270,7 @@ for (const r of results) {
   if (r.skip) md.push(`- **${r.repo}**: skipped (${r.skip})`);
   else if (r.error) md.push(`- **${r.repo}**: ❌ ${r.error}${r.output ? `\n\n  \`\`\`\n${r.output.split("\n").map(l => `  ${l}`).join("\n")}\n  \`\`\`` : ""}`);
   else md.push(`- **${r.repo}**: committed \`${r.commit}\` "${r.subject}"`);
+  for (const x of r.pending || []) md.push(`  - ${x}`);
   for (const x of r.manual || []) md.push(`  - ✋ manual: ${fmtPkg(x)}: ${x.why}`);
 }
 const summary = md.join("\n");
